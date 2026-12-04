@@ -27,6 +27,83 @@ function loadResponse(request, saved = null) {
 }
 
 describe('image annotation feedback flow', () => {
+  it('keeps a direct save attached to its submitted image during navigation and blocks duplicate submissions', async () => {
+    const imageIndex = ref(0);
+    let resolveSave;
+    let submitted;
+    const invoke = vi.fn((channel, request) => {
+      if (channel === 'load-annotations') return Promise.resolve(loadResponse(request));
+      submitted = request;
+      return new Promise(resolve => (resolveSave = resolve));
+    });
+    const scope = effectScope();
+    const annotations = scope.run(() =>
+      useImageAnnotations({ imageIndex, canEdit: ref(true), invoke, notify: vi.fn() }),
+    );
+    try {
+      await annotations.open({ path: datasetPath, imagePaths: ['a.jpg', 'b.jpg'] });
+      annotations.input.value = '  左侧反光\n右侧模糊。  ';
+      const saving = annotations.submitDirect();
+      expect(submitted).toMatchObject({ processingMode: 'direct', inputSource: 'text', imagePath: 'a.jpg' });
+      expect(annotations.status.value).toBe('保存中');
+      expect(annotations.submitDirect()).toBeUndefined();
+      expect(annotations.submit()).toBeUndefined();
+      imageIndex.value = 1;
+      annotations.input.value = '第二张草稿';
+      resolveSave({
+        success: true,
+        status: 'final',
+        completed: true,
+        requestId: submitted.requestId,
+        datasetPath,
+        imagePath: 'a.jpg',
+        record: {
+          imageIndex: 0,
+          imagePath: 'a.jpg',
+          saved: { inputSource: 'text', rawDescription: submitted.text, annotation: submitted.text },
+        },
+      });
+      await saving;
+      expect(annotations.current.value.saved).toBeNull();
+      expect(annotations.input.value).toBe('第二张草稿');
+      imageIndex.value = 0;
+      expect(annotations.current.value.saved.annotation).toBe(submitted.text);
+      expect(annotations.status.value).toBe('已保存');
+    } finally {
+      annotations.dispose();
+      scope.stop();
+    }
+  });
+
+  it('preserves saved content and the draft after a direct save fails', async () => {
+    const saved = { inputSource: 'text', rawDescription: '旧描述', annotation: '旧注解' };
+    const invoke = vi.fn((channel, request) =>
+      Promise.resolve(
+        channel === 'load-annotations'
+          ? loadResponse(request, saved)
+          : { success: false, requestId: request.requestId, error: '保存注解 CSV 失败。' },
+      ),
+    );
+    const scope = effectScope();
+    const annotations = scope.run(() =>
+      useImageAnnotations({ imageIndex: ref(0), canEdit: ref(true), invoke, notify: vi.fn() }),
+    );
+    try {
+      await annotations.open({ path: datasetPath, imagePaths: ['a.jpg', 'b.jpg'] });
+      annotations.input.value = '  \n ';
+      expect(annotations.submitDirect()).toBeUndefined();
+      expect(invoke).toHaveBeenCalledTimes(1);
+      annotations.input.value = '新描述';
+      await annotations.submitDirect();
+      expect(annotations.current.value.saved).toEqual(saved);
+      expect(annotations.input.value).toBe('新描述');
+      expect(annotations.error.value).toBe('保存注解 CSV 失败。');
+    } finally {
+      annotations.dispose();
+      scope.stop();
+    }
+  });
+
   it('reuses feedback for image input while resending the same region snapshot on every round', async () => {
     const requests = [];
     const visualSessionCurrent = ref(true);

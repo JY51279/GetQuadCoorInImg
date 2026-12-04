@@ -27,6 +27,7 @@ afterEach(() => {
 describe('Image annotation keyboard flow', () => {
   it('prepares and displays labeled image-region previews without submitting them', async () => {
     const wrapper = mountPanel({
+      showImageInput: true,
       canPrepareImages: true,
       canSubmitImages: true,
       imageRegions: [
@@ -48,6 +49,37 @@ describe('Image annotation keyboard flow', () => {
     expect(wrapper.text()).toContain('确认后将把以上全部局部图和区域对应关系提交给模型');
     await wrapper.find('.submit-region-images').trigger('click');
     expect(wrapper.emitted('submit-images')).toHaveLength(1);
+  });
+
+  it('hides image input by default and offers both text submission actions', async () => {
+    const wrapper = mountPanel({ canPrepareImages: true });
+    expect(wrapper.find('.image-input-card').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('图像输入准备');
+    await wrapper.find('.submit-direct').trigger('click');
+    expect(wrapper.emitted('submit-direct')).toHaveLength(1);
+    expect(wrapper.emitted('submit')).toBeUndefined();
+    await wrapper.find('.submit-note').trigger('click');
+    expect(wrapper.emitted('submit')).toHaveLength(1);
+  });
+
+  it('saves directly with Ctrl+Enter while ignoring composition, repeats and empty submissions', async () => {
+    const wrapper = mountPanel();
+    const input = wrapper.find('textarea');
+    wrapper.vm.focusInput();
+    await input.trigger('compositionstart');
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true });
+    await input.trigger('compositionend');
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true, repeat: true });
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true });
+    expect(wrapper.emitted('submit-direct')).toBeUndefined();
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true });
+    expect(wrapper.emitted('submit-direct')).toHaveLength(1);
+    expect(wrapper.emitted('submit')).toBeUndefined();
+    expect(document.activeElement).toBe(wrapper.element);
+    await wrapper.setProps({ canSubmit: false, modelValue: '' });
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true });
+    expect(wrapper.emitted('submit-direct')).toHaveLength(1);
+    expect(wrapper.find('.submit-direct').attributes('disabled')).toBeDefined();
   });
 
   it('submits with Enter and exits the editor while keeping Shift+Enter and composition for text', async () => {

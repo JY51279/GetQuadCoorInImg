@@ -219,12 +219,12 @@ export function useImageAnnotations({
     return reload();
   }
 
-  async function run(entry, text, feedbackTurns = null, visualInput = null) {
+  async function run(entry, text, feedbackTurns = null, visualInput = null, processingMode = 'ai') {
     const datasetPath = dataset.value.path;
     const imagePath = entry.imagePath;
     const requestId = ++nextRequestId;
     const label = `${datasetPath.split(/[\\/]/).at(-1)} · 第 ${entry.imageIndex + 1} 张图片`;
-    entry.pending = { requestId, stage: 'generate' };
+    entry.pending = { requestId, stage: processingMode === 'direct' ? 'save' : 'generate' };
     entry.error = '';
     entry.incomplete = false;
     try {
@@ -233,13 +233,14 @@ export function useImageAnnotations({
         datasetPath,
         imagePath,
         text,
+        processingMode,
         inputSource: visualInput ? ANNOTATION_INPUT_SOURCE.IMAGE : ANNOTATION_INPUT_SOURCE.TEXT,
         ...(visualInput ? { regions: cloneVisualInput(visualInput).regions } : {}),
         ...(feedbackTurns === null ? {} : { feedbackTurns: snapshotFeedbackTurns(feedbackTurns) }),
       });
       if (disposed) return;
       if (response?.requestId !== requestId) throw new Error('注解保存响应与本次请求不匹配，请重新读取确认保存状态。');
-      if (!response.success) throw new Error(response.error || '生成并保存注解失败。');
+      if (!response.success) throw new Error(response.error || '保存注解失败。');
       if (
         response.imagePath !== imagePath ||
         typeof response.datasetPath !== 'string' ||
@@ -247,7 +248,7 @@ export function useImageAnnotations({
       )
         throw new Error('注解响应与提交的图片不匹配，请重新读取确认保存状态。');
       if (dataset.value?.path !== datasetPath || records.value[entry.imageIndex] !== entry) return;
-      if (response.status === 'needs_feedback') {
+      if (response.status === 'needs_feedback' && processingMode === 'ai') {
         if (!Array.isArray(response.questions) || !response.questions.length)
           throw new Error('模型返回的反馈问题无效。');
         entry.feedback = createFeedback(
@@ -274,6 +275,7 @@ export function useImageAnnotations({
         response.record.imageIndex !== entry.imageIndex ||
         !isSaved(response.record.saved) ||
         response.record.saved.rawDescription !== text ||
+        (processingMode === 'direct' && response.record.saved.annotation !== text) ||
         response.record.saved.inputSource !==
           (visualInput ? ANNOTATION_INPUT_SOURCE.IMAGE : ANNOTATION_INPUT_SOURCE.TEXT)
       )
@@ -295,6 +297,11 @@ export function useImageAnnotations({
   function submit() {
     if (!canSubmit.value) return;
     return run(current.value, inputText.value);
+  }
+
+  function submitDirect() {
+    if (!canSubmit.value) return;
+    return run(current.value, inputText.value, null, null, 'direct');
   }
 
   function submitVisual(visualInput) {
@@ -412,6 +419,7 @@ export function useImageAnnotations({
     clear,
     reload,
     submit,
+    submitDirect,
     submitVisual,
     setFeedbackOption,
     setFeedbackText,

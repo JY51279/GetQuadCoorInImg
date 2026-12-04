@@ -131,6 +131,7 @@
             :image-input-error="annotationImageInputError"
             :can-submit-images="canSubmitPreparedAnnotationImages"
             @submit="submitImageAnnotation"
+            @submit-direct="submitImageAnnotationDirect"
             @prepare-images="prepareCurrentAnnotationImages"
             @submit-images="submitPreparedAnnotationImages"
             @feedback-option="setImageAnnotationFeedbackOption($event.questionId, $event.optionId, $event.checked)"
@@ -407,6 +408,7 @@ const {
   clear: clearImageAnnotations,
   reload: reloadImageAnnotations,
   submit: submitImageAnnotation,
+  submitDirect: submitImageAnnotationDirect,
   submitVisual: submitVisualImageAnnotation,
   setFeedbackOption: setImageAnnotationFeedbackOption,
   setFeedbackText: setImageAnnotationFeedbackText,

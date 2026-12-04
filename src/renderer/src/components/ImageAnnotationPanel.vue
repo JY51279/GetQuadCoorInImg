@@ -8,8 +8,8 @@
       {{ imageNumber > 0 ? `第 ${imageNumber} 张图片` : '随当前图片切换'
       }}<span v-if="imageName"> · {{ imageName }}</span>
     </p>
-    <p class="note-hint">可先按当前码区从原图生成局部图并核对；现有人工描述流程保持不变。</p>
-    <section class="image-input-card" aria-label="图像输入准备">
+    <p class="note-hint">人工描述可直接保存为注解，也可经 AI 规范化后保存。</p>
+    <section v-if="showImageInput" class="image-input-card" aria-label="图像输入准备">
       <div class="image-input-heading">
         <div>
           <h3>图像输入准备</h3>
@@ -60,7 +60,8 @@
     ></textarea>
     <p v-if="feedback" class="note-hint draft-hint">反馈期间原始描述暂时锁定；F2 可聚焦待答问题。</p>
     <p v-else class="note-hint draft-hint">
-      F2 聚焦输入；Enter 开始规范化，完成后保存；Shift+Enter 换行；Esc 退出输入。未提交输入在切换图片时丢弃。
+      F2 聚焦输入；Enter 经 AI 规范化并保存；Ctrl+Enter 直接保存原文；Shift+Enter 换行；Esc
+      退出输入。未提交输入在切换图片时丢弃。
     </p>
     <div v-if="feedback" class="feedback-panel" aria-label="待反馈问题">
       <h3>需要补充的信息</h3>
@@ -145,17 +146,16 @@
         重试读取
       </button>
     </div>
-    <button
-      v-if="!feedback"
-      type="button"
-      class="action-button primary submit-note"
-      :disabled="!canSubmit"
-      @click="handleSubmit"
-    >
-      {{ busy ? `${status}…` : '开始规范化并保存' }}
-    </button>
+    <div v-if="!feedback" class="submit-actions">
+      <button type="button" class="action-button submit-direct" :disabled="!canSubmit" @click="handleDirectSubmit">
+        直接保存原文
+      </button>
+      <button type="button" class="action-button primary submit-note" :disabled="!canSubmit" @click="handleSubmit">
+        AI 规范化并保存
+      </button>
+    </div>
     <div class="saved-note">
-      <h3>已保存的规范注解</h3>
+      <h3>已保存的注解</h3>
       <p v-if="saved" class="note-hint saved-source">
         输入来源：{{ saved.inputSource === 'image' ? '码区局部图' : '人工描述' }}
       </p>
@@ -188,10 +188,13 @@ const props = defineProps({
   imageRegions: { type: Array, default: () => [] },
   imageInputError: { type: String, default: '' },
   canSubmitImages: Boolean,
+  // Temporarily hide the image input UI while retaining its existing workflow.
+  showImageInput: Boolean,
 });
 const emit = defineEmits([
   'update:modelValue',
   'submit',
+  'submit-direct',
   'reload',
   'feedback-option',
   'feedback-text',
@@ -270,6 +273,12 @@ function handleSubmit() {
   leaveInput();
 }
 
+function handleDirectSubmit() {
+  if (!props.canSubmit) return;
+  emit('submit-direct');
+  leaveInput();
+}
+
 function handleInputKeyDown(event) {
   if (composing || event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Escape') {
@@ -278,10 +287,13 @@ function handleInputKeyDown(event) {
     leaveInput();
     return;
   }
-  if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.metaKey) return;
   event.preventDefault();
   event.stopPropagation();
-  if (!event.repeat) handleSubmit();
+  if (!event.repeat) {
+    if (event.ctrlKey) handleDirectSubmit();
+    else handleSubmit();
+  }
 }
 
 defineExpose({ focusInput });
@@ -475,8 +487,13 @@ textarea:disabled {
   gap: 8px;
   margin-top: 12px;
 }
-.submit-note {
-  width: 100%;
+.submit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.submit-actions .action-button {
+  flex: 1 1 150px;
   min-height: 38px;
 }
 .note-error {

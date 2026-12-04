@@ -26,6 +26,10 @@ export async function generateAndSaveAnnotation(
   const inputSource = request?.inputSource ?? ANNOTATION_INPUT_SOURCE.TEXT;
   const isTextInput = inputSource === ANNOTATION_INPUT_SOURCE.TEXT;
   const isImageInput = inputSource === ANNOTATION_INPUT_SOURCE.IMAGE;
+  const processingMode = request?.processingMode ?? 'ai';
+  if (!['ai', 'direct'].includes(processingMode) || (processingMode === 'direct' && !isTextInput)) {
+    return serviceFailure(null, '注解处理方式无效，直接保存仅支持人工文字。', SERVICE_ERROR_KIND.INVALID_REQUEST);
+  }
   if (
     !isRecord(request) ||
     !isFilePath(request.imagePath) ||
@@ -64,17 +68,22 @@ export async function generateAndSaveAnnotation(
     if (!record) {
       throw new Error('请求对应的图片已不在当前图集中，请重新加载图集后重试。');
     }
-    stage = 'generate';
-    reportStage();
-    const generated = isImageInput
-      ? await normalizeVisual(
-          await loadRegions(request.regions, path.resolve(path.dirname(datasetPath), record.imagePath)),
-          {
-            appPath,
-            feedbackTurns: request.feedbackTurns,
-          },
-        )
-      : await normalize(text, { appPath, feedbackTurns: request.feedbackTurns });
+    let generated;
+    if (processingMode === 'direct') {
+      generated = { success: true, status: 'final', completed: true, annotation: text };
+    } else {
+      stage = 'generate';
+      reportStage();
+      generated = isImageInput
+        ? await normalizeVisual(
+            await loadRegions(request.regions, path.resolve(path.dirname(datasetPath), record.imagePath)),
+            {
+              appPath,
+              feedbackTurns: request.feedbackTurns,
+            },
+          )
+        : await normalize(text, { appPath, feedbackTurns: request.feedbackTurns });
+    }
     usage = generated.usage ?? null;
     if (!generated.success) return { ...generated, ...context, stage };
     if (generated.status === 'needs_feedback' && Array.isArray(generated.questions) && generated.questions.length) {

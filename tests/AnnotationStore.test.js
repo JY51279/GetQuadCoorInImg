@@ -1,9 +1,10 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadAnnotations, saveAnnotation } from '../src/main/AnnotationStore.js';
 import { generateAndSaveAnnotation } from '../src/main/AnnotationWorkflow.js';
+import { saveJsonFileAtomically } from '../src/main/FileOperations.js';
 
 const temporaryDirectories = [];
 const HEADER = '\uFEFFimage_path,input_source,raw_description,annotation\r\n';
@@ -31,12 +32,37 @@ afterEach(async () => {
 });
 
 describe('Annotation store', () => {
-  it('creates one empty CSV row per JSON image when annotations do not exist yet', async () => {
-    const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg']);
+  it.each([
+    ['absent', null],
+    ['existing', `${LEGACY_HEADER}"a.jpg","反光","有反光。"\r\n`],
+  ])('leaves the %s annotation CSV untouched when opening and saving Quad coordinates', async (_name, csvText) => {
+    const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg'], csvText);
+    const { Picture } = JSON.parse(await fs.readFile(datasetPath, 'utf8'));
+    Picture[0]['Barcode Count'] = 1;
+    Picture[0]['Barcode Info'] = [{ 'Barcode Location': '10 10 30 10 30 30 10 30' }];
+    await writeDatasetWithQuads();
 
-    const { records } = await loadAnnotations(datasetPath);
-    expect(records.map(record => record.saved)).toEqual([null, null]);
-    expect(await fs.readFile(csvPath, 'utf8')).toBe(`${HEADER}"a.jpg","","",""\r\n"b.jpg","","",""\r\n`);
+    const savedAnnotation = csvText ? { inputSource: 'text', rawDescription: '反光', annotation: '有反光。' } : null;
+    const opened = await loadAnnotations(datasetPath);
+    expect(opened.records.map(record => record.saved)).toEqual([savedAnnotation, null]);
+
+    const updatedLocation = '12 12 32 12 32 32 12 32';
+    Picture[0]['Barcode Info'][0]['Barcode Location'] = updatedLocation;
+    await writeDatasetWithQuads();
+    const updatedDataset = JSON.parse(await fs.readFile(datasetPath, 'utf8'));
+    expect(updatedDataset.Picture[0]['Barcode Info'][0]['Barcode Location']).toBe(updatedLocation);
+
+    const reopened = await loadAnnotations(datasetPath);
+    expect(reopened.records).toEqual(opened.records);
+    if (csvText === null) {
+      await expect(fs.access(csvPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      expect(await fs.readFile(csvPath)).toEqual(Buffer.from(csvText, 'utf8'));
+    }
+
+    function writeDatasetWithQuads() {
+      return saveJsonFileAtomically({ path: datasetPath, str: JSON.stringify({ Picture }) });
+    }
   });
 
   it('binds rows by image path and round-trips CSV-sensitive text', async () => {
@@ -66,6 +92,7 @@ describe('Annotation store', () => {
   it('keeps annotations attached after the dataset is reordered or extended', async () => {
     const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg']);
     await saveAnnotation(datasetPath, 'b.jpg', completed('反光'));
+    const before = await fs.readFile(csvPath);
     await writeDataset(datasetPath, ['c.jpg', 'b.jpg', 'a.jpg']);
 
     const { records } = await loadAnnotations(datasetPath);
@@ -74,8 +101,11 @@ describe('Annotation store', () => {
       ['b.jpg', '反光'],
       ['a.jpg', null],
     ]);
+    expect(await fs.readFile(csvPath)).toEqual(before);
+
+    await saveAnnotation(datasetPath, 'c.jpg', completed('划痕'));
     expect(await fs.readFile(csvPath, 'utf8')).toBe(
-      `${HEADER}"c.jpg","","",""\r\n"b.jpg","text","反光",""\r\n"a.jpg","","",""\r\n`,
+      `${HEADER}"c.jpg","text","划痕",""\r\n"b.jpg","text","反光",""\r\n"a.jpg","","",""\r\n`,
     );
   });
 
@@ -101,7 +131,7 @@ describe('Annotation store', () => {
     expect(records[1].saved).toBeNull();
   });
 
-  it('reads and upgrades an existing three-column CSV including empty rows', async () => {
+  it('reads a three-column CSV with empty rows and upgrades it on the next annotation save', async () => {
     const csvText = `${LEGACY_HEADER}"a.jpg","反光","有反光。"\r\n"b.jpg","",""\r\n`;
     const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg'], csvText);
 
@@ -114,8 +144,11 @@ describe('Annotation store', () => {
       },
       { imageIndex: 1, imagePath: 'b.jpg', saved: null },
     ]);
+    expect(await fs.readFile(csvPath, 'utf8')).toBe(csvText);
+
+    await saveAnnotation(datasetPath, 'b.jpg', completed('拖影'));
     expect(await fs.readFile(csvPath, 'utf8')).toBe(
-      `${HEADER}"a.jpg","text","反光","有反光。"\r\n"b.jpg","","",""\r\n`,
+      `${HEADER}"a.jpg","text","反光","有反光。"\r\n"b.jpg","text","拖影",""\r\n`,
     );
   });
 
@@ -136,27 +169,24 @@ describe('Annotation store', () => {
     await expect(loadAnnotations(datasetPath)).rejects.toThrow('图片路径重复');
   });
 
-  it('moves unmatched rows to the end, preserves them on save, and restores them if JSON adds the path', async () => {
+  it('preserves unmatched rows on annotation save and restores them if JSON adds the path', async () => {
     const csvText = `${LEGACY_HEADER}"gone.jpg","拖影",""\r\n"a.jpg","反光",""\r\n"old.jpg","污损",""\r\n`;
     const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg'], csvText);
 
     const { records } = await loadAnnotations(datasetPath);
     expect(records.map(record => record.saved?.rawDescription ?? null)).toEqual(['反光', null]);
-    expect(await fs.readFile(csvPath, 'utf8')).toBe(
-      `${HEADER}"a.jpg","text","反光",""\r\n"b.jpg","","",""\r\n"gone.jpg","text","拖影",""\r\n"old.jpg","text","污损",""\r\n`,
-    );
+    expect(await fs.readFile(csvPath, 'utf8')).toBe(csvText);
 
     await saveAnnotation(datasetPath, 'b.jpg', completed('模糊'));
-    expect(await fs.readFile(csvPath, 'utf8')).toContain(
-      '"b.jpg","text","模糊",""\r\n"gone.jpg","text","拖影",""\r\n"old.jpg","text","污损",""\r\n',
+    const afterSave = await fs.readFile(csvPath, 'utf8');
+    expect(afterSave).toBe(
+      `${HEADER}"a.jpg","text","反光",""\r\n"b.jpg","text","模糊",""\r\n"gone.jpg","text","拖影",""\r\n"old.jpg","text","污损",""\r\n`,
     );
 
     await writeDataset(datasetPath, ['gone.jpg', 'a.jpg', 'b.jpg']);
     const restored = await loadAnnotations(datasetPath);
     expect(restored.records.map(record => record.saved?.rawDescription ?? null)).toEqual(['拖影', '反光', '模糊']);
-    expect(await fs.readFile(csvPath, 'utf8')).toBe(
-      `${HEADER}"gone.jpg","text","拖影",""\r\n"a.jpg","text","反光",""\r\n"b.jpg","text","模糊",""\r\n"old.jpg","text","污损",""\r\n`,
-    );
+    expect(await fs.readFile(csvPath, 'utf8')).toBe(afterSave);
   });
 
   it.each([
@@ -186,14 +216,61 @@ describe('Annotation workflow', () => {
     usage: null,
   });
 
-  it('saves the generated annotation to the requested image path', async () => {
-    const { datasetPath } = await createDataset(['a.jpg', 'b.jpg']);
+  it('directly saves exact text without any model or image service and restores it from CSV', async () => {
+    const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg']);
+    const normalize = vi.fn(() => {
+      throw new Error('model must not be called');
+    });
+    const normalizeVisual = vi.fn();
+    const loadRegions = vi.fn();
     const stages = [];
+    await expect(fs.access(csvPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    for (const text of ['  左侧,"码区"反光\r\n右侧疑似拖影。  ', '无异常']) {
+      const result = await generateAndSaveAnnotation(
+        { datasetPath, imagePath: 'b.jpg', text, processingMode: 'direct' },
+        { normalize, normalizeVisual, loadRegions, onStage: progress => stages.push(progress.stage) },
+      );
+      expect(result).toMatchObject({ success: true, status: 'final', completed: true, usage: null });
+      expect(await fs.readFile(csvPath, 'utf8')).toContain(HEADER);
+      const { records } = await loadAnnotations(datasetPath);
+      expect(records[0].saved).toBeNull();
+      expect(records[1].saved).toEqual({ inputSource: 'text', rawDescription: text, annotation: text });
+    }
+    expect(stages).toEqual(['save', 'save']);
+    expect(normalize).not.toHaveBeenCalled();
+    expect(normalizeVisual).not.toHaveBeenCalled();
+    expect(loadRegions).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { text: ' \r\n ', processingMode: 'direct' },
+    { text: '反光', processingMode: 'unknown' },
+    { inputSource: 'image', regions: [{}], processingMode: 'direct' },
+  ])('rejects invalid direct-save requests without overwriting a saved result: %j', async request => {
+    const { datasetPath, csvPath } = await createDataset(['a.jpg']);
+    await saveAnnotation(datasetPath, 'a.jpg', completed('旧描述', '旧注解'));
+    const before = await fs.readFile(csvPath, 'utf8');
+    const result = await generateAndSaveAnnotation({ datasetPath, imagePath: 'a.jpg', ...request });
+    expect(result.success).toBe(false);
+    expect(await fs.readFile(csvPath, 'utf8')).toBe(before);
+  });
+
+  it('saves the generated annotation to the requested image path', async () => {
+    const { datasetPath, csvPath } = await createDataset(['a.jpg', 'b.jpg']);
+    const stages = [];
+    let csvReadDuringGeneration;
     const result = await generateAndSaveAnnotation(
       { datasetPath, imagePath: 'b.jpg', text: '反光' },
-      { normalize, onStage: progress => stages.push(progress) },
+      {
+        normalize: async text => {
+          csvReadDuringGeneration = await fs.readFile(csvPath).catch(error => error.code);
+          return normalize(text);
+        },
+        onStage: progress => stages.push(progress),
+      },
     );
 
+    expect(csvReadDuringGeneration).toBe('ENOENT');
     expect(result).toMatchObject({
       success: true,
       imagePath: 'b.jpg',
@@ -203,16 +280,20 @@ describe('Annotation workflow', () => {
         saved: { inputSource: 'text', rawDescription: '反光', annotation: '规范：反光' },
       },
     });
+    expect(await fs.readFile(csvPath, 'utf8')).toBe(
+      `${HEADER}"a.jpg","","",""\r\n"b.jpg","text","反光","规范：反光"\r\n`,
+    );
     expect(stages.map(progress => [progress.imagePath, progress.stage])).toEqual([
       ['b.jpg', 'generate'],
       ['b.jpg', 'save'],
     ]);
   });
 
-  it('returns feedback without saving or overwriting the previous annotation', async () => {
-    const { datasetPath, csvPath } = await createDataset(['a.jpg']);
-    await saveAnnotation(datasetPath, 'a.jpg', completed('旧描述', '旧注解'));
-    const before = await fs.readFile(csvPath, 'utf8');
+  it.each([
+    ['absent', null],
+    ['existing', `${LEGACY_HEADER}"a.jpg","旧描述","旧注解"\r\n`],
+  ])('returns feedback without writing an %s CSV', async (_name, csvText) => {
+    const { datasetPath, csvPath } = await createDataset(['a.jpg'], csvText);
     const questions = [
       {
         id: 'q1',
@@ -233,7 +314,11 @@ describe('Annotation workflow', () => {
 
     expect(result).toMatchObject({ success: true, status: 'needs_feedback', questions, stage: 'generate' });
     expect(stages).toEqual(['generate']);
-    expect(await fs.readFile(csvPath, 'utf8')).toBe(before);
+    if (csvText === null) {
+      await expect(fs.access(csvPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      expect(await fs.readFile(csvPath, 'utf8')).toBe(csvText);
+    }
   });
 
   it('forwards feedback history for the requested record', async () => {
@@ -336,7 +421,7 @@ describe('Annotation workflow', () => {
   });
 
   it('identifies an unexpected model-service exception as a generation failure', async () => {
-    const { datasetPath } = await createDataset(['a.jpg']);
+    const { datasetPath, csvPath } = await createDataset(['a.jpg']);
     const result = await generateAndSaveAnnotation(
       { datasetPath, imagePath: 'a.jpg', text: '玻璃幕墙。' },
       {
@@ -351,6 +436,7 @@ describe('Annotation workflow', () => {
       stage: 'generate',
       error: '生成注解失败，请重试；若仍失败，请检查模型服务配置。',
     });
+    await expect(fs.access(csvPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('rejects a request without an image path', async () => {
@@ -385,7 +471,7 @@ describe('Annotation workflow', () => {
     );
     await started;
     const second = await generateAndSaveAnnotation(
-      { datasetPath, imagePath: 'img\\a.jpg', text: '拖影' },
+      { datasetPath, imagePath: 'img\\a.jpg', text: '拖影', processingMode: 'direct' },
       { normalize },
     );
     expect(second).toMatchObject({ success: false, error: '该图片记录正在生成或保存注解，请等待完成。' });

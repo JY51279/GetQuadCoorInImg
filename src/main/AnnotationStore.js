@@ -158,7 +158,7 @@ async function readSnapshot(datasetPath) {
     csvText = await fs.readFile(csvPath, 'utf8');
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    return { datasetPath, csvPath, records, extraRows: [], csvText: null };
+    return { datasetPath, csvPath, records, extraRows: [] };
   }
 
   const extraRows = [];
@@ -189,7 +189,7 @@ async function readSnapshot(datasetPath) {
     }
     record.saved = { inputSource, rawDescription, annotation };
   }
-  return { datasetPath, csvPath, records, extraRows, csvText };
+  return { datasetPath, csvPath, records, extraRows };
 }
 
 export function findAnnotationRecord(snapshot, imagePath) {
@@ -200,10 +200,9 @@ export function findAnnotationRecord(snapshot, imagePath) {
 export async function loadAnnotations(datasetPath) {
   const resolvedPath = resolveAnnotationDatasetPath(datasetPath);
   return inDatasetQueue(resolvedPath, async () => {
-    const snapshot = await readSnapshot(resolvedPath);
-    const normalizedCsv = serializeCsv(snapshot.records, snapshot.extraRows);
-    if (snapshot.csvText !== normalizedCsv) await writeCsv(snapshot.csvPath, normalizedCsv);
-    return { datasetPath: snapshot.datasetPath, csvPath: snapshot.csvPath, records: snapshot.records };
+    // Dataset opening and annotation preflight both use this read-only path.
+    const { csvPath, records } = await readSnapshot(resolvedPath);
+    return { datasetPath: resolvedPath, csvPath, records };
   });
 }
 
