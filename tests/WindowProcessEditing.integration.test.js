@@ -82,6 +82,13 @@ describe('Workspace editing through real domain and save transactions', () => {
         });
       }
       if (channel === 'resolve-json-image-paths') return { success: true, imagePaths: ['C:/images/one.png'] };
+      if (channel === 'load-annotations')
+        return {
+          success: true,
+          requestId: request.requestId,
+          datasetPath: request.datasetPath,
+          records: [{ imageIndex: 0, imagePath: 'C:/images/one.png', saved: null }],
+        };
       if (channel.startsWith('record-workspace-')) return { success: true, changed: true, stale: false, session: null };
       if (channel === 'prepare-image') {
         return {
@@ -123,6 +130,67 @@ describe('Workspace editing through real domain and save transactions', () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     ipcRenderer.invoke.mockReset();
+  });
+
+  it('reloads without prompting after saved edits and clears the old JSON undo history', async () => {
+    await mountEditor();
+    await button('新增 Quad（Ctrl+A）').trigger('click');
+    await flushPromises();
+    expect(button('撤销 JSON 操作（Ctrl+Shift+Z）').attributes('disabled')).toBeUndefined();
+    const confirm = vi.spyOn(window, 'confirm');
+    persist.mockClear();
+
+    await button('重新加载当前图集，读取磁盘上最新的 JSON').trigger('click');
+    await flushPromises();
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+    expect(JSON.parse(getJsonFileInfo().str).Picture[0]['Barcode Info']).toHaveLength(1);
+    expect(button('撤销 JSON 操作（Ctrl+Shift+Z）').attributes('disabled')).toBeDefined();
+  });
+
+  it.each(['selected points', 'annotation draft'])(
+    'asks before discarding %s and leaves cancellation untouched',
+    async kind => {
+      const imageView = await mountEditor();
+      if (kind === 'selected points') imageView.vm.$emit('update-selected-dots', [{ x: 1, y: 2 }]);
+      else wrapper.findComponent({ name: 'ImageAnnotationPanel' }).vm.$emit('update:modelValue', '未保存描述');
+      await nextTick();
+      const state = wrapper.vm.$.setupState;
+      const before = getJsonFileInfo();
+      const session = state.imageSession;
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+      const reads = () => ipcRenderer.invoke.mock.calls.filter(([channel]) => channel === 'read-json-file').length;
+      const readCount = reads();
+
+      await button('重新加载当前图集，读取磁盘上最新的 JSON').trigger('click');
+      await flushPromises();
+      expect(confirm).toHaveBeenCalledExactlyOnceWith('重新加载会丢弃未保存的修改，是否继续？');
+      expect(reads()).toBe(readCount);
+      expect(state.imageSession).toBe(session);
+      expect(getJsonFileInfo()).toEqual(before);
+      if (kind === 'selected points') expect(state.selectedDots).toEqual([{ x: 1, y: 2 }]);
+      else expect(state.imageAnnotationInput).toBe('未保存描述');
+
+      await button('重新加载当前图集，读取磁盘上最新的 JSON').trigger('click');
+      await flushPromises();
+      expect(reads()).toBe(readCount + 1);
+      expect(state.selectedDots).toEqual([]);
+      expect(state.imageAnnotationInput).toBe('');
+      expect(persist).not.toHaveBeenCalled();
+    },
+  );
+
+  it('disables reload while a Quad save is pending', async () => {
+    const imageView = await mountEditor();
+    let resolveSave;
+    persist.mockReturnValueOnce(new Promise(resolve => (resolveSave = resolve)));
+    imageView.vm.$emit('commit-quad-point-drag', { quadIndex: 0, pointIndex: 1, imagePoint: { x: 7.6, y: 4.4 } });
+    await flushPromises();
+    expect(button('重新加载当前图集，读取磁盘上最新的 JSON').attributes('disabled')).toBeDefined();
+    resolveSave({ success: true });
+    await flushPromises();
+    expect(button('重新加载当前图集，读取磁盘上最新的 JSON').attributes('disabled')).toBeUndefined();
   });
 
   it('routes repeated zoom shortcuts without leaving Quad focus mode or saving data', async () => {

@@ -150,6 +150,11 @@ export function useImageAnnotations({
       : loadError.value || current.value?.error || '',
   );
   const hasPending = computed(() => records.value.some(record => Boolean(record.pending)));
+  const hasUnsavedChanges = computed(
+    () =>
+      Boolean(current.value && inputText.value !== (current.value.saved?.rawDescription ?? '')) ||
+      records.value.some(record => Boolean(record.feedback)),
+  );
   const busy = computed(() => loading.value || hasPending.value);
 
   watch(
@@ -414,6 +419,7 @@ export function useImageAnnotations({
     canRestartFeedback,
     canSubmitFeedback,
     hasPending,
+    hasUnsavedChanges,
     busy,
     open,
     clear,

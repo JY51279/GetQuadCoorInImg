@@ -14,6 +14,7 @@
       :image-position-view="imagePositionView"
       :json-file-name="jsonFileName"
       @open-dataset="chooseJsonFile"
+      @reload-dataset="reloadCurrentDataset"
       @navigate-dataset="changeDatasetByDirection"
       @match-image="chooseImgFile"
       @navigate-image="changeImageByArrowKeys"
@@ -367,6 +368,7 @@ const {
   datasetLoadError,
   restoreWorkspaceSession,
   chooseJsonFile: chooseJsonFileInternal,
+  reloadCurrentDataset: reloadCurrentDatasetInternal,
   changeDatasetByDirection: changeDatasetByDirectionInternal,
 } = useWorkspaceDataset({
   workflowState,
@@ -403,6 +405,7 @@ const {
   canSubmitFeedback: canSubmitImageAnnotationFeedback,
   canRestartFeedback: canRestartImageAnnotationFeedback,
   hasPending: hasPendingImageAnnotations,
+  hasUnsavedChanges: hasUnsavedImageAnnotations,
   busy: imageAnnotationsBusy,
   open: openImageAnnotationDataset,
   clear: clearImageAnnotations,
@@ -439,6 +442,18 @@ function jumpToImageIndex() {
 function chooseJsonFile() {
   if (!canLoadDataset.value) return;
   return chooseJsonFileInternal();
+}
+function reloadCurrentDataset() {
+  if (!canNavigateDataset.value) return;
+  const hasUnsavedChanges =
+    selectedDots.length > 0 ||
+    hasUnsavedImageAnnotations.value ||
+    workflowState.value.phase === WORKFLOW_PHASE.RECOVERY_REQUIRED;
+  if (hasUnsavedChanges && !window.confirm('重新加载会丢弃未保存的修改，是否继续？')) return;
+  return reloadCurrentDatasetInternal({
+    imagePath: imageSession.value?.path,
+    imageIndex: imageSession.value?.imageIndex,
+  });
 }
 function changeDatasetByDirection(direction) {
   if (!canNavigateDataset.value) return;

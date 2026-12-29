@@ -28,6 +28,7 @@ describe('Workspace presentation panels', () => {
       const buttons = wrapper.findAll('button');
       for (const button of buttons) await button.trigger('click');
       expect(wrapper.emitted('open-dataset')).toEqual([[]]);
+      expect(wrapper.emitted('reload-dataset')).toEqual([[]]);
       expect(wrapper.emitted('navigate-dataset')).toEqual([[KEYS.PREVIOUS], [KEYS.NEXT]]);
       expect(wrapper.emitted('match-image')).toEqual([[]]);
       expect(wrapper.emitted('navigate-image')).toEqual([[KEYS.PREVIOUS], [KEYS.NEXT]]);
@@ -46,6 +47,7 @@ describe('Workspace presentation panels', () => {
         await button.trigger('click');
       }
       expect(wrapper.emitted('open-dataset')).toBeUndefined();
+      expect(wrapper.emitted('reload-dataset')).toBeUndefined();
       expect(wrapper.emitted('navigate-image')).toBeUndefined();
       await wrapper.setProps({ canLoadImage: true, imagePositionView: { currentIndex: -1, total: 0 } });
       expect(wrapper.find('input').attributes('disabled')).toBeDefined();

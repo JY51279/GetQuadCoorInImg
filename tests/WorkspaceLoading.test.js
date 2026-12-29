@@ -54,7 +54,11 @@ function createWorkspace({ sourcePaths = paths } = {}) {
   const invoke = vi.fn(async (channel, request) => {
     if (channel === 'read-json-file' || channel === 'open-json-file-dialog' || channel === 'open-adjacent-json-file')
       return readDataset(request);
-    if (channel === 'resolve-json-image-paths') return { success: true, imagePaths: paths };
+    if (channel === 'resolve-json-image-paths')
+      return {
+        success: true,
+        imagePaths: request.imagePaths.map(path => (path.startsWith('C:/') ? path : `C:/${path}`)),
+      };
     if (channel === 'prepare-image' || channel === 'open-image-file-dialog') return prepareImage(request);
     throw new Error(`Unexpected channel: ${channel}`);
   });
@@ -106,6 +110,76 @@ function createWorkspace({ sourcePaths = paths } = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Workspace loading controllers without a mounted page', () => {
+  it('reloads the current JSON from disk and finds the same image after records are reordered', async () => {
+    const workspace = createWorkspace();
+    await workspace.dataset.restoreWorkspaceSession();
+    await settle();
+    const session = workspace.images.imageSession.value;
+    const updatedPicture = createPicture('DBR', paths[1], '1 1 11 1 11 11 1 11');
+    updatedPicture['Barcode Info'][0]['Barcode Hex'] = 'updated-on-disk';
+    workspace.readDataset.mockImplementationOnce(async request =>
+      createJsonResponse([updatedPicture, createPicture('DBR', paths[0])], {
+        path: request.filePath,
+        requestId: request.requestId,
+      }),
+    );
+    workspace.invoke.mockClear();
+
+    await workspace.dataset.reloadCurrentDataset({ imagePath: session.path, imageIndex: session.imageIndex });
+    await settle();
+
+    expect(workspace.invoke).toHaveBeenCalledWith('read-json-file', {
+      filePath: 'C:/datasets/sample.json',
+      requestId: expect.any(Number),
+    });
+    expect(workspace.invoke.mock.calls.some(([channel]) => channel === 'open-json-file-dialog')).toBe(false);
+    expect(workspace.images.imageSession.value).toMatchObject({ path: paths[1], imageIndex: 0 });
+    expect(JSON.parse(getJsonFileInfo().str).Picture[0]['Barcode Info'][0]).toMatchObject({
+      'Barcode Hex': 'updated-on-disk',
+      'Barcode Location': '1 1 11 1 11 11 1 11',
+    });
+  });
+
+  it('falls back to the first image when the previous image was removed from disk', async () => {
+    const workspace = createWorkspace();
+    await workspace.dataset.restoreWorkspaceSession();
+    await settle();
+    workspace.readDataset.mockImplementationOnce(async request =>
+      createJsonResponse([createPicture('DBR', paths[0])], { requestId: request.requestId, path: request.filePath }),
+    );
+
+    await workspace.dataset.reloadCurrentDataset({ imagePath: paths[1], imageIndex: 1 });
+    await settle();
+
+    expect(workspace.images.imageSession.value).toMatchObject({ path: paths[0], imageIndex: 0 });
+  });
+
+  it('handles a reload failure through the existing load error flow and allows retry', async () => {
+    const workspace = createWorkspace();
+    await workspace.dataset.restoreWorkspaceSession();
+    await settle();
+    workspace.readDataset.mockImplementationOnce(async request => ({
+      requestId: request.requestId,
+      status: 'failed',
+      target: { path: request.filePath, fileName: 'sample.json' },
+      error: '磁盘 JSON 暂时无法读取。',
+    }));
+
+    await expect(workspace.dataset.reloadCurrentDataset()).resolves.toBe(false);
+    expect(workspace.workflowState.value.phase).toBe(WORKFLOW_PHASE.DATASET_ERROR);
+    expect(workspace.dataset.datasetLoadError.value.message).toBe('磁盘 JSON 暂时无法读取。');
+    await expect(workspace.dataset.reloadCurrentDataset()).resolves.toBe(true);
+    await settle();
+    expect(workspace.workflowState.value.phase).toBe(WORKFLOW_PHASE.READY);
+  });
+
+  it('does not read a file when no dataset has been selected', () => {
+    const workspace = createWorkspace();
+    workspace.dataset.reloadCurrentDataset();
+    expect(workspace.invoke).not.toHaveBeenCalled();
+    expect(workspace.outputMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('passes JSON record paths to CSV loading while keeping resolved display paths', async () => {
     const sourcePaths = ['images/one.png', 'images/two.png'];
     const workspace = createWorkspace({ sourcePaths });

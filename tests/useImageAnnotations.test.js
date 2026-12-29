@@ -42,7 +42,9 @@ describe('image annotation feedback flow', () => {
     );
     try {
       await annotations.open({ path: datasetPath, imagePaths: ['a.jpg', 'b.jpg'] });
+      expect(annotations.hasUnsavedChanges.value).toBe(false);
       annotations.input.value = '  左侧反光\n右侧模糊。  ';
+      expect(annotations.hasUnsavedChanges.value).toBe(true);
       const saving = annotations.submitDirect();
       expect(submitted).toMatchObject({ processingMode: 'direct', inputSource: 'text', imagePath: 'a.jpg' });
       expect(annotations.status.value).toBe('保存中');
@@ -69,6 +71,7 @@ describe('image annotation feedback flow', () => {
       imageIndex.value = 0;
       expect(annotations.current.value.saved.annotation).toBe(submitted.text);
       expect(annotations.status.value).toBe('已保存');
+      expect(annotations.hasUnsavedChanges.value).toBe(false);
     } finally {
       annotations.dispose();
       scope.stop();
@@ -90,7 +93,9 @@ describe('image annotation feedback flow', () => {
     );
     try {
       await annotations.open({ path: datasetPath, imagePaths: ['a.jpg', 'b.jpg'] });
+      expect(annotations.hasUnsavedChanges.value).toBe(false);
       annotations.input.value = '  \n ';
+      expect(annotations.hasUnsavedChanges.value).toBe(true);
       expect(annotations.submitDirect()).toBeUndefined();
       expect(invoke).toHaveBeenCalledTimes(1);
       annotations.input.value = '新描述';
@@ -298,6 +303,8 @@ describe('image annotation feedback flow', () => {
       });
       await first;
       expect(annotations.feedback.value).toBeNull();
+      expect(annotations.input.value).toBe('');
+      expect(annotations.hasUnsavedChanges.value).toBe(true);
 
       imageIndex.value = 0;
       await nextTick();
@@ -327,6 +334,7 @@ describe('image annotation feedback flow', () => {
       expect(requests[2].feedbackTurns[0]).toEqual(requests[1].feedbackTurns[0]);
       expect(annotations.feedback.value).toBeNull();
       expect(annotations.current.value.saved.annotation).toContain('运动模糊');
+      expect(annotations.hasUnsavedChanges.value).toBe(false);
       expect(notify).toHaveBeenCalledWith(expect.stringContaining('注解已保存'));
     } finally {
       annotations.dispose();

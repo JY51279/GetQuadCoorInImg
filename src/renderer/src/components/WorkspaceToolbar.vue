@@ -19,6 +19,14 @@
       </button>
       <button
         class="toolbar-button compact"
+        title="重新加载当前图集，读取磁盘上最新的 JSON"
+        :disabled="!canNavigateDataset"
+        @click="emit('reload-dataset')"
+      >
+        重新加载当前图集
+      </button>
+      <button
+        class="toolbar-button compact"
         :title="previousDatasetTitle"
         :disabled="!canNavigateDataset"
         @click="emit('navigate-dataset', KEYS.PREVIOUS)"
@@ -110,6 +118,7 @@ const props = defineProps({
 });
 const emit = defineEmits([
   'open-dataset',
+  'reload-dataset',
   'navigate-dataset',
   'match-image',
   'navigate-image',
@@ -186,6 +195,7 @@ function handleJumpToImageIndexKeyDown(event) {
 }
 
 .toolbar-files {
+  flex-wrap: wrap;
   min-width: 0;
 }
 

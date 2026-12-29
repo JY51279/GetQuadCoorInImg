@@ -132,6 +132,19 @@ export function useWorkspaceDataset({
     });
   }
 
+  function reloadCurrentDataset(session) {
+    const filePath = workflowState.value.datasetTarget?.path;
+    if (!filePath) {
+      outputMessage(USER_MESSAGES.NO_DATASET);
+      return;
+    }
+
+    return runDatasetLoad(requestId => invoke(IPC_CHANNELS.READ_DATASET, { filePath, requestId }), {
+      fallbackMessage: '重新加载当前图集失败。',
+      getInitialImageTarget: () => getRestoredImageTarget(session),
+    });
+  }
+
   function changeDatasetByDirection(direction) {
     const currentFilePath = workflowState.value.datasetTarget?.path;
     if (!currentFilePath) {
@@ -150,5 +163,12 @@ export function useWorkspaceDataset({
     );
   }
 
-  return { loadedProductType, datasetLoadError, restoreWorkspaceSession, chooseJsonFile, changeDatasetByDirection };
+  return {
+    loadedProductType,
+    datasetLoadError,
+    restoreWorkspaceSession,
+    chooseJsonFile,
+    reloadCurrentDataset,
+    changeDatasetByDirection,
+  };
 }
